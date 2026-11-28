@@ -1,25 +1,19 @@
 import type { Calibration, CelebrationVideo, Device, EventRecord, Game, GameLite, HockeyBoxscore, Horn, League, LightAction, RosterPlayer, Settings, SettingsPatch, Status, SyncState, TeamInfo, Trigger } from "../types";
 import { isMockUrl } from "./live";
 
-const TOKEN_KEY = "homeroom.admin_token";
-export const getAdminToken = () => { try { return localStorage.getItem(TOKEN_KEY) ?? ""; } catch { return ""; } };
-export const setAdminToken = (v: string) => { try { localStorage.setItem(TOKEN_KEY, v); } catch { /* ignore */ } };
-
 export class ApiError extends Error {
   constructor(public status: number, msg: string) { super(msg); }
 }
 
 async function req<T>(method: string, path: string, body?: unknown | undefined, form?: FormData): Promise<T> {
   const headers: Record<string, string> = {};
-  const tok = getAdminToken();
-  if (tok) headers.Authorization = `Bearer ${tok}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const payload = form ?? (body !== undefined ? JSON.stringify(body) : undefined);
   const r = await fetch(path, { method, headers, ...(payload === undefined ? {} : { body: payload }) });
   if (!r.ok) {
     let msg = r.statusText;
     try { const j = await r.json(); msg = j.error ?? j.message ?? msg; } catch { /* ignore */ }
-    if (r.status === 401) msg = getAdminToken() ? "Unauthorized: the admin token was not accepted. Check Settings → Security → Admin token." : "Unauthorized: this server requires an admin token. Enter it in Settings → Security → Admin token.";
+    if (r.status === 401) msg = "Unauthorized: this server requires ADMIN_TOKEN for changes. Its dashboard is read-only.";
     throw new ApiError(r.status, msg || `HTTP ${r.status}`);
   }
   const text = await r.text();
@@ -92,23 +86,6 @@ export const api = {
     await req("DELETE", celebrationPath(v.league, v.abbr, v.player_id));
   },
 };
-
-/**
- * Check a candidate admin token with a harmless no-op settings write. The working token is left in
- * storage on success and restored on failure, so a typo never silently unlocks the UI.
- */
-export async function verifyAdminToken(token: string): Promise<boolean> {
-  if (isMockUrl()) return true;
-  const prev = getAdminToken();
-  setAdminToken(token);
-  try {
-    await api.putSettings({});
-    return true;
-  } catch {
-    setAdminToken(prev);
-    return false;
-  }
-}
 
 export const hornUrl = (h: Horn) => h.url || `/media/horns/${h.league}/${h.abbr}.mp3`;
 const celebrationPath = (league: string, abbr: string, playerId: string) =>

@@ -49,7 +49,7 @@ Strongly recommended, and optional:
 
 | Variable | What |
 |---|---|
-| `ADMIN_TOKEN` | Guards every mutating API call, `GET /api/hook/*` and the WebSocket upgrade. Generate one (`openssl rand -hex 32`) and enter the same value in the dashboard's **Settings → Security → Admin token** field. |
+| `ADMIN_TOKEN` | Guards every mutating API call, `GET /api/hook/*` and the WebSocket upgrade. Generate one (`openssl rand -hex 32`) and send it as a Bearer token (or `?token=` on hook URLs). There is no browser token field: while this is set, the dashboard is read-only. |
 | `HOMEROOM_PUBLISH_ADDR` | Bind to one interface instead of all interfaces. |
 | `HOMEROOM_ALLOWED_ORIGINS`, `LOG_LEVEL`, `TZ`, `HOMEROOM_DATA_DIR`, `HOMEROOM_MEDIA_DIR`, `HOMEROOM_TAG` | See the comments in `deploy/.env.example`. |
 

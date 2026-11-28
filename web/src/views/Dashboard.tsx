@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GameLite, League, Settings, SettingsPatch, SyncState, Trigger } from "../types";
-import { api, getAdminToken } from "../lib/api";
+import { api } from "../lib/api";
 import { isMockUrl, useLive } from "../lib/live";
 import { useDebouncedCallback } from "../lib/hooks";
 import { Button, Card, Notice } from "../components/ui";
@@ -17,7 +17,6 @@ import Home from "../dashboard/Home";
 import ManualTriggers from "../dashboard/ManualTriggers";
 import Next24h from "../dashboard/Next24h";
 import QuickSetup from "../dashboard/QuickSetup";
-import SecuritySettings from "../dashboard/SecuritySettings";
 import SimulationPanel, { type SimStatus } from "../dashboard/SimulationPanel";
 import StatusPanel, { HEALTH_CLS, healthOf } from "../dashboard/StatusPanel";
 import Tabs, { loadTab, saveTab } from "../dashboard/Tabs";
@@ -67,7 +66,6 @@ export default function Dashboard() {
   const [triggersErr, setTriggersErr] = useState("");
   const [err, setErr] = useState("");
   const [saveErr, setSaveErr] = useState("");
-  const [token, setToken] = useState(getAdminToken());
   const [sim, setSim] = useState<SimStatus>({ active: false });
   const [forceExpandStatus, setForceExpandStatus] = useState(false);
   const [showVideos, setShowVideos] = useState(false);
@@ -79,10 +77,8 @@ export default function Dashboard() {
   const status = usePoll(api.status, tab === "settings" || sim.active ? 5000 : 20_000);
   const health = healthOf(status);
 
-  // A server with ADMIN_TOKEN rejects every write until this browser sends a matching Bearer token.
-  // Until then the dashboard is a viewer: teams, schedule and displays, nothing that can be changed.
-  const hasToken = token.trim() !== "";
-  const locked = isAdminLocked(status.data?.admin_required, token);
+  // ADMIN_TOKEN is a server setting, not a browser one: when it is set the dashboard stays read-only.
+  const locked = isAdminLocked(status.data?.admin_required);
   const activeTab: TabKey = locked ? "home" : tab;
   const visibleTabs = locked ? TABS.filter((t) => t.key === "home") : TABS;
 
@@ -99,13 +95,7 @@ export default function Dashboard() {
     window.scrollTo({ top: 0 });
   }, []);
 
-  const focusToken = () => setTimeout(() => document.getElementById("admin-token-input")?.focus(), 100);
   const gotoStatus = () => {
-    if (locked) {
-      setTab("home");
-      focusToken();
-      return;
-    }
     setTab("settings");
     setForceExpandStatus(true);
     setTimeout(() => document.getElementById("status")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
@@ -181,11 +171,6 @@ export default function Dashboard() {
     [settings?.enabled_leagues, leagueIds]
   );
 
-  const onUnlock = useCallback((t: string) => {
-    setToken(t);
-    setTab("home");
-  }, [setTab]);
-
   const panel = (k: TabKey, children: React.ReactNode) => (
     <div role="tabpanel" id={`panel-${k}`} aria-labelledby={`tab-${k}`} hidden={activeTab !== k} className={activeTab === k ? "flex flex-col gap-5" : "hidden"}>
       {children}
@@ -208,43 +193,36 @@ export default function Dashboard() {
             {sim.active && <span className="rounded bg-amber-500/25 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-200" role="status">Simulation — not live</span>}
           </div>
           <div className="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm text-slate-400">
-            <button
-              type="button"
-              onClick={gotoStatus}
-              aria-label={`System health: ${HEALTH_TEXT[health]}. Open status and diagnostics`}
-              title={locked ? `${HEALTH_TEXT[health]}. Unlock controls for diagnostics` : `${HEALTH_TEXT[health]}. Open status and diagnostics`}
-              className="flex min-h-[34px] items-center gap-1.5 rounded-lg px-2 hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-soft"
-            >
-              <span className={`h-2.5 w-2.5 rounded-full ${HEALTH_CLS[health]}`} />
-              <span className="hidden sm:inline">{HEALTH_TEXT[health]}</span>
-            </button>
+            {locked ? (
+              <span className="flex min-h-[34px] items-center gap-1.5 rounded-lg px-2" title={`${HEALTH_TEXT[health]}. Diagnostics are hidden while ADMIN_TOKEN is set`}>
+                <span className={`h-2.5 w-2.5 rounded-full ${HEALTH_CLS[health]}`} />
+                <span className="hidden sm:inline">{HEALTH_TEXT[health]}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={gotoStatus}
+                aria-label={`System health: ${HEALTH_TEXT[health]}. Open status and diagnostics`}
+                title={`${HEALTH_TEXT[health]}. Open status and diagnostics`}
+                className="flex min-h-[34px] items-center gap-1.5 rounded-lg px-2 hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-soft"
+              >
+                <span className={`h-2.5 w-2.5 rounded-full ${HEALTH_CLS[health]}`} />
+                <span className="hidden sm:inline">{HEALTH_TEXT[health]}</span>
+              </button>
+            )}
             <span className="flex items-center gap-1.5" role="status">
               <span className={`h-2 w-2 rounded-full ${conn === "open" || conn === "mock" ? "bg-emerald-400" : "bg-amber-400"}`} />
               <span className="hidden sm:inline">{conn === "open" ? "Live" : conn === "mock" ? "Mock" : conn}</span>
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (locked) {
-                  setTab("home");
-                  focusToken();
-                } else {
-                  setTab("settings");
-                  focusToken();
-                }
-              }}
-              className={`flex min-h-[34px] items-center gap-1 rounded-lg px-2 text-xs font-semibold transition ${
-                locked
-                  ? "bg-amber-400/15 text-amber-300 hover:bg-amber-400/25"
-                  : hasToken
-                    ? "bg-amber-400/15 text-amber-300 hover:bg-amber-400/25"
-                    : "text-slate-400 hover:bg-white/5 hover:text-white"
-              }`}
-              title={locked ? "Enter the server admin token to reveal controls" : hasToken ? "Admin token configured (click to manage in Settings)" : "Configure Admin token in Settings"}
-            >
-              <span>{locked ? "🔒" : "🔑"}</span>
-              <span className="hidden sm:inline">{locked ? "Unlock" : hasToken ? "Admin set" : "Admin"}</span>
-            </button>
+            {locked && (
+              <span
+                className="flex min-h-[34px] items-center gap-1 rounded-lg bg-amber-400/15 px-2 text-xs font-semibold text-amber-300"
+                title="ADMIN_TOKEN is set on the server; this dashboard is read-only"
+              >
+                <span>🔒</span>
+                <span className="hidden sm:inline">Locked</span>
+              </span>
+            )}
           </div>
         </div>
         <Tabs tabs={[...visibleTabs]} value={activeTab} onChange={setTab} />
@@ -263,7 +241,6 @@ export default function Dashboard() {
             base={settings?.public_base_url ?? ""}
             locked={locked}
             onNavigate={setTab}
-            onUnlock={onUnlock}
           />
         ))}
 
@@ -337,7 +314,7 @@ export default function Dashboard() {
                   {showTesting ? (
                     <div className="flex flex-col gap-5">
                       <SimulationPanel onChange={setSim} />
-                      <ManualTriggers triggers={triggers} triggersErr={triggersErr} leagues={leagues} hasToken={hasToken} />
+                      <ManualTriggers triggers={triggers} triggersErr={triggersErr} leagues={leagues} />
                     </div>
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
@@ -369,7 +346,6 @@ export default function Dashboard() {
                     saveNow={saveNow}
                   />
                 )}
-                <SecuritySettings onTokenChanged={setToken} />
                 <StatusPanel status={status} active={activeTab === "settings"} forceExpand={forceExpandStatus} />
               </>
             ))}

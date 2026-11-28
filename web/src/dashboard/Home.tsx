@@ -1,7 +1,6 @@
 import type { GameLite, Settings, SyncState } from "../types";
-import { Button, Card } from "../components/ui";
+import { Button, Card, Notice } from "../components/ui";
 import Next24h from "./Next24h";
-import AdminUnlock from "./AdminUnlock";
 import { SCREENS, screenHref, type ScreenDef } from "./Displays";
 import type { Poll } from "./usePoll";
 
@@ -14,7 +13,6 @@ interface Props {
   base: string;
   locked: boolean;
   onNavigate: (tab: Tab) => void;
-  onUnlock: (token: string) => void;
 }
 
 const QUICK_SCREENS = SCREENS.filter(
@@ -40,10 +38,14 @@ function DisplayCard({ screen, base }: { screen: ScreenDef; base: string }) {
 }
 
 /** Landing view: who you follow, what's on next, and one click to any display. Never writes on its own. */
-export default function Home({ settings, sync, schedule, base, locked, onNavigate, onUnlock }: Props) {
+export default function Home({ settings, sync, schedule, base, locked, onNavigate }: Props) {
   return (
     <div className="flex flex-col gap-5">
-      {locked && <AdminUnlock onUnlocked={onUnlock} />}
+      {locked && (
+        <Notice kind="info">
+          Read-only view: this server has ADMIN_TOKEN set. Make changes through the API with that token, or remove the env var to open the dashboard.
+        </Notice>
+      )}
 
       <Card
         title="Following"
@@ -59,7 +61,7 @@ export default function Home({ settings, sync, schedule, base, locked, onNavigat
         {sync.favorites.length === 0 ? (
           <p className="text-sm text-slate-400">
             {locked
-              ? "No teams followed yet. Unlock the control room above to pick your teams."
+              ? "No teams followed yet. Use the API with the server's ADMIN_TOKEN to follow teams."
               : "No teams followed yet. Open Settings → My Teams to follow your teams."}
           </p>
         ) : (

@@ -30,12 +30,45 @@ const RETENTION_MS = 150_000;
 const MAX_OBSERVATIONS = 1024;
 const MAX_GAP_S = 10;
 const CLOCK_TOLERANCE_S = 1;
-const MAX_MATCH_SPAN_S = 2.5;
+/** A running clock can dwell on one value for several polls (provider quantization): one window, not several instants. */
+const MAX_MATCH_SPAN_S = 5;
 
 function usable(o: Clock): o is Clock & { clock_s: number; clock_dir: "down" } {
   return o.status === "in" && !o.intermission && o.period >= 1
     && o.clock_s !== undefined && Number.isFinite(o.clock_s) && o.clock_s >= 0
     && o.clock_dir === "down";
+}
+
+interface Run {
+  clock_s: number | undefined;
+  period: number;
+  first: number;
+  last: number;
+  running: boolean;
+  usable: boolean;
+  status: Game["status"];
+  intermission: boolean;
+}
+
+/** Consecutive identical readings are one dwell, not several independent instants. */
+function runs(history: Observation[], now: number): Run[] {
+  const out: Run[] = [];
+  for (const o of history) {
+    if (o.at > now) continue;
+    const prev = out.at(-1);
+    if (prev && prev.period === o.period && prev.clock_s === o.clock_s) {
+      prev.last = o.at;
+      if (o.clock_running !== true || o.intermission || o.status !== "in") prev.running = false;
+      if (!usable(o)) prev.usable = false;
+      continue;
+    }
+    out.push({
+      clock_s: o.clock_s, period: o.period, first: o.at, last: o.at,
+      running: o.clock_running === true, usable: usable(o),
+      status: o.status, intermission: o.intermission,
+    });
+  }
+  return out;
 }
 
 /** Timestamped provider observations, never extrapolated across stoppages or missing polls. */
@@ -66,6 +99,7 @@ export class ClockHistory {
     if (!Number.isFinite(now) || !Number.isInteger(tv.period) || tv.period < 1 || !Number.isFinite(tv.clock_s) || tv.clock_s < 0) return undefined;
     this.prune(now);
     const history = this.games.get(gameId) ?? [];
+    const grouped = runs(history, now);
     let earliest = Infinity;
     let latest = -Infinity;
     let sampling = 0;
@@ -74,27 +108,27 @@ export class ClockHistory {
       earliest = Math.min(earliest, from);
       latest = Math.max(latest, to);
     };
-    for (let i = 0; i < history.length; i++) {
-      const b = history[i];
-      if (!b || b.at > now || b.period !== tv.period) continue;
-      // Repeated readings must not masquerade as one instant.
-      if (b.status === "in" && b.clock_s !== undefined && Math.abs(b.clock_s - tv.clock_s) <= CLOCK_TOLERANCE_S) {
-        // Even one stopped sample has an unknown duration; a nearby running match cannot resolve it.
-        if (b.intermission || b.clock_running !== true) return undefined;
-        match(b.at, b.at);
-      }
-      if (!usable(b)) continue;
-      const a = history[i - 1];
-      if (!a || !usable(a) || !a.clock_running || !b.clock_running || a.period !== b.period || a.clock_dir !== b.clock_dir) continue;
-      const gap = (b.at - a.at) / 1000;
-      const direction = -1;
-      const movement = (b.clock_s - a.clock_s) * direction;
+    // A stopped/uncertain reading at the TV's clock has unknown duration: no unique instant can be recovered.
+    for (const r of grouped) {
+      if (r.period !== tv.period || r.status !== "in" || r.clock_s === undefined || Math.abs(r.clock_s - tv.clock_s) > CLOCK_TOLERANCE_S) continue;
+      if (r.intermission || !r.running) return undefined;
+      match(r.first, r.last);
+    }
+    // Match distinct clock values: a provider that quantizes into multi-second steps must not
+    // be mistaken for a stopped clock or a polling gap.
+    for (let i = 1; i < grouped.length; i++) {
+      const a = grouped[i - 1]!;
+      const b = grouped[i]!;
+      if (a.period !== b.period || a.period !== tv.period || !a.usable || !b.usable || !a.running || !b.running) continue;
+      if (a.clock_s === undefined || b.clock_s === undefined || a.clock_s === b.clock_s) continue;
+      const gap = (b.first - a.first) / 1000;
+      const movement = a.clock_s - b.clock_s;
       if (gap <= 0 || gap > MAX_GAP_S || movement <= 0 || Math.abs(movement - gap) > CLOCK_TOLERANCE_S) continue;
-      const target = (tv.clock_s - a.clock_s) * direction;
+      const target = a.clock_s - tv.clock_s;
       const from = Math.max(0, (target - CLOCK_TOLERANCE_S) / movement);
       const to = Math.min(1, (target + CLOCK_TOLERANCE_S) / movement);
       if (from > to) continue;
-      match(a.at + from * gap * 1000, a.at + to * gap * 1000);
+      match(a.first + from * gap * 1000, a.first + to * gap * 1000);
       sampling = Math.max(sampling, gap / 2);
       runningMatch = true;
     }

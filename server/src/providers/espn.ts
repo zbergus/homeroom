@@ -3,7 +3,7 @@ import { isShootout, leagueById, periodLabel, type LeagueDef } from "../leagues.
 import type { Game, GameStatus, LeaderRef, Rgb, ScoringPlay, StartingGoalie, StatRow, Team } from "../types.js";
 import { fetchAhlGameSummary, fetchAhlScoreboard } from "./ahl.js";
 import { buildStatRows } from "./boxscore.js";
-import { digits, finite, getJson, namespacedId, optStr, type Raw, str } from "./raw.js";
+import { digits, finite, getJson, getJsonTimed, namespacedId, optStr, type Raw, str } from "./raw.js";
 import { normStrength } from "./strength.js";
 
 const BASE = RUNTIME_ENV.ESPN_BASE ?? "https://site.api.espn.com/apis/site/v2/sports";
@@ -153,9 +153,11 @@ export function normalizeEvent(league: LeagueDef, ev: Raw): Game | undefined {
   return game;
 }
 
-interface ScoreboardDay {
+export interface ScoreboardDay {
   games: Game[];
   day?: string | undefined;
+  /** estimated payload generation time (request start minus HTTP cache age); absent for providers without it */
+  observedAt?: number | undefined;
 }
 
 /** date: YYYYMMDD. Omit for ESPN's notion of "today". */
@@ -176,10 +178,11 @@ export async function fetchScoreboardDay(leagueId: string, date?: string): Promi
     if (date) q.set("dates", date);
     const tournamentResults = await Promise.allSettled(
       league.espnTournaments.map(async (tournamentSlug) => {
-        const data = await getJson(`${BASE}/${tournamentSlug}/scoreboard?${q}`);
+        const { data, ageMs, requestedAt } = await getJsonTimed(`${BASE}/${tournamentSlug}/scoreboard?${q}`);
         return {
           games: (data.events ?? []).map((e: Raw) => normalizeEvent(league, e)).filter(Boolean) as Game[],
           day: typeof data.day?.date === "string" ? data.day.date : undefined,
+          observedAt: requestedAt - ageMs,
         };
       }),
     );
@@ -189,10 +192,12 @@ export async function fetchScoreboardDay(leagueId: string, date?: string): Promi
     }
     const allGames: Game[] = [];
     let reportDay: string | undefined = undefined;
+    let reportObservedAt: number | undefined = undefined;
     for (const res of tournamentResults) {
       if (res.status === "fulfilled") {
         allGames.push(...res.value.games);
         if (res.value.day) reportDay = res.value.day;
+        reportObservedAt = Math.min(reportObservedAt ?? Infinity, res.value.observedAt);
       }
     }
     const seen = new Set<string>();
@@ -201,16 +206,17 @@ export async function fetchScoreboardDay(leagueId: string, date?: string): Promi
       seen.add(g.id);
       return true;
     });
-    return { games: uniqueGames, day: reportDay };
+    return { games: uniqueGames, day: reportDay, observedAt: reportObservedAt };
   }
 
   // Primary: NHL
   const q = new URLSearchParams({ limit: "200" });
   if (date) q.set("dates", date);
-  const data = await getJson(`${BASE}/${league.espn}/scoreboard?${q}`);
+  const { data, ageMs, requestedAt } = await getJsonTimed(`${BASE}/${league.espn}/scoreboard?${q}`);
   return {
     games: (data.events ?? []).map((e: Raw) => normalizeEvent(league, e)).filter(Boolean) as Game[],
     day: typeof data.day?.date === "string" ? data.day.date : undefined,
+    observedAt: requestedAt - ageMs,
   };
 }
 

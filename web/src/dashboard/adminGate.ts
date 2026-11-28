@@ -1,7 +1,7 @@
 /**
- * The dashboard mirrors the server's write gate: hide edit controls only when the server actually
- * requires ADMIN_TOKEN and this browser has not stored one. Servers without the gate keep the full UI.
+ * The dashboard is driven entirely by the server environment: when ADMIN_TOKEN is set the UI is
+ * read-only (there is no browser-side token to unlock it); otherwise every control is open.
  */
-export function isAdminLocked(adminRequired: boolean | undefined, token: string): boolean {
-  return adminRequired === true && token.trim() === "";
+export function isAdminLocked(adminRequired: boolean | undefined): boolean {
+  return adminRequired === true;
 }

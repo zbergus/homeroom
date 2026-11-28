@@ -45,8 +45,29 @@ export function strArr(v: unknown): string[] {
   return Array.isArray(v) ? v.flatMap((x) => (typeof x === "string" && x ? [x] : [])) : [];
 }
 
-export async function getJson(url: string, timeoutMs = 8000): Promise<Raw> {
+export interface TimedJson {
+  data: Raw;
+  /** milliseconds the response had already spent in an intermediary HTTP cache (`Age`); 0 when unknown. */
+  ageMs: number;
+  /** wall-clock time the request started, before the network round trip. */
+  requestedAt: number;
+}
+
+/**
+ * Like `getJson`, but also reports how old the payload was when it arrived. Public scoreboards sit behind
+ * CDNs (the NHL feed is Cloudflare with `max-age=19`) and different edges can serve different generations,
+ * so a clock value without its age is not a clock observation.
+ */
+export async function getJsonTimed(url: string, timeoutMs = 8000): Promise<TimedJson> {
+  const requestedAt = Date.now();
   const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "homeroom/0.1" } });
   if (!res.ok) throw new Error(`${res.status} ${url}`);
-  return res.json();
+  const age = Number.parseFloat(res.headers.get("age") ?? "");
+  // Cap absurd values so a bad header can never make the engine freeze a clock.
+  const ageMs = Number.isFinite(age) && age > 0 ? Math.min(age, 300) * 1000 : 0;
+  return { data: await res.json(), ageMs, requestedAt };
+}
+
+export async function getJson(url: string, timeoutMs = 8000): Promise<Raw> {
+  return (await getJsonTimed(url, timeoutMs)).data;
 }

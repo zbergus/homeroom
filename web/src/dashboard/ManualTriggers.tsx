@@ -7,9 +7,9 @@ import { useToast } from "./Toast";
 import { errMsg } from "../lib/errors";
 import { copyText } from "../lib/clipboard";
 
-interface Props { triggers: Trigger[]; triggersErr: string; leagues: League[]; hasToken: boolean }
+interface Props { triggers: Trigger[]; triggersErr: string; leagues: League[] }
 
-export default function ManualTriggers({ triggers, triggersErr, leagues, hasToken }: Props) {
+export default function ManualTriggers({ triggers, triggersErr, leagues }: Props) {
   const [league, setLeague] = useState("");
   const [team, setTeam] = useState("");
   const [teams, setTeams] = useState<TeamInfo[]>([]);
@@ -86,7 +86,7 @@ export default function ManualTriggers({ triggers, triggersErr, leagues, hasToke
       </div>
       <p className="mt-4 text-xs text-slate-400">
         Hook URLs work for Stream Deck, Home Assistant rest_command and physical buttons.
-        {hasToken ? " You have an admin token set: append ?token=YOUR_TOKEN (or &token=...) to each URL." : " If the server has ADMIN_TOKEN set, append ?token=YOUR_TOKEN to each URL."}
+        {" "}If the server has ADMIN_TOKEN set, append ?token=YOUR_TOKEN (or &token=...) to each URL.
       </p>
       {toast}
     </Card>

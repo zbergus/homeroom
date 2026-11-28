@@ -1,6 +1,6 @@
 import { LEAGUES } from "../leagues.js";
 import { fetchScoreboard, fetchScoreboardDay } from "../providers/espn.js";
-import { fetchNhlGame, fetchNhlScores, matchNhl, withOfficialStrength } from "../providers/nhl.js";
+import { fetchNhlGameTimed, fetchNhlScoresTimed, matchNhl, withOfficialStrength } from "../providers/nhl.js";
 import type { Game } from "../types.js";
 import type { Engine } from "./engine.js";
 import { ProviderHealth } from "./health.js";
@@ -175,16 +175,16 @@ export class Poller {
     const needDefault = !this.lagging.has(leagueId) || now - (this.lastDefault.get(leagueId) ?? 0) > DEFAULT_REFRESH_MS;
     if (needDefault) {
       const started = Date.now();
-      const { games, day } = await this.health.track(`espn:${leagueId}`, () => this.fetchDay(leagueId));
+      const { games, day, observedAt } = await this.health.track(`espn:${leagueId}`, () => this.fetchDay(leagueId));
       this.lastDefault.set(leagueId, now);
-      for (const g of games) this.engine.ingestEspn(g, started);
+      for (const g of games) this.engine.ingestEspn(g, started, observedAt ?? started);
       if (day && day !== today) this.lagging.add(leagueId);
       else this.lagging.delete(leagueId);
     }
     if (this.lagging.has(leagueId)) {
       const started = Date.now();
-      const games = (await this.health.track(`espn:${leagueId}`, () => this.fetchDay(leagueId, today.replace(/-/g, "")))).games;
-      for (const g of games) this.engine.ingestEspn(g, started);
+      const { games, observedAt } = await this.health.track(`espn:${leagueId}`, () => this.fetchDay(leagueId, today.replace(/-/g, "")));
+      for (const g of games) this.engine.ingestEspn(g, started, observedAt ?? started);
     }
   }
 
@@ -206,14 +206,16 @@ export class Poller {
 
   private async tickNhl(): Promise<void> {
     if (!this.nhlActive()) return;
-    const nhl = await this.health.track("nhl", () => fetchNhlScores());
+    const nhl = await this.health.track("nhl", () => fetchNhlScoresTimed());
+    // The score/now payload can be up to 19 s old in Cloudflare's cache; anchor the clock to when it was generated.
+    const observedAt = nhl.requestedAt - nhl.ageMs;
     for (const g of this.engine.games.values()) {
       if (g.league !== "nhl" || !this.relevant(g)) continue;
       if (!g.nhl_id) {
-        const m = matchNhl(g, nhl);
+        const m = matchNhl(g, nhl.games);
         if (m) g.nhl_id = m.id;
       }
-      const n = nhl.find((x) => x.id === g.nhl_id);
+      const n = nhl.games.find((x) => x.id === g.nhl_id);
       if (!n) continue;
       if (g.status === "post" && n.state === "post") continue;
       let feed = n;
@@ -223,14 +225,18 @@ export class Poller {
         try {
           // Track play-by-play under its own id: a silently broken scorer feed must not be
           // hidden by the fast score/now poll succeeding on every tick.
-          const full = await this.health.track("nhl:pbp", () => fetchNhlGame(n.id));
-          feed = { ...n, goals: full.goals.length >= n.goals.length ? withOfficialStrength(full.goals, n.goals) : n.goals, situation: full.situation };
+          const full = await this.health.track("nhl:pbp", () => fetchNhlGameTimed(n.id));
+          feed = {
+            ...n,
+            goals: full.game.goals.length >= n.goals.length ? withOfficialStrength(full.game.goals, n.goals) : n.goals,
+            situation: full.game.situation,
+          };
         } catch (err) {
           // the play-by-play feed is the secondary source here: keep the score/now version (health already counted the failure)
           log.warn("nhl", "play-by-play unavailable, using score/now:", errMsg(err));
         }
       }
-      this.engine.ingestNhl(g.id, feed);
+      this.engine.ingestNhl(g.id, feed, observedAt);
     }
   }
 

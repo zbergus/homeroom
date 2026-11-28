@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import { leagueById } from "../src/leagues.js";
 import { normalizeNhl, parsePbp } from "../src/providers/nhl.js";
 import { normalizeEvent, pickLeader } from "../src/providers/espn.js";
-import { finite, optStr, str, strArr } from "../src/providers/raw.js";
+import { finite, getJsonTimed, optStr, str, strArr } from "../src/providers/raw.js";
 
 const nhl = leagueById("nhl");
 
@@ -17,6 +17,28 @@ function event(over: Record<string, unknown> = {}, team: Record<string, unknown>
     ...over,
   };
 }
+
+describe("timed JSON fetch", () => {
+  it("reports the CDN cache age and treats a missing or bad header as fresh", async () => {
+    const body = JSON.stringify({ ok: true });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(body, { headers: { age: "17" } }))
+      .mockResolvedValueOnce(new Response(body))
+      .mockResolvedValueOnce(new Response(body, { headers: { age: "nonsense" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const aged = await getJsonTimed("https://example.test/a");
+      expect(aged.data).toEqual({ ok: true });
+      expect(aged.ageMs).toBe(17_000);
+      expect(aged.requestedAt).toBeLessThanOrEqual(Date.now());
+      expect((await getJsonTimed("https://example.test/b")).ageMs).toBe(0);
+      expect((await getJsonTimed("https://example.test/c")).ageMs).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("raw accessors", () => {
   it("only let real values through", () => {

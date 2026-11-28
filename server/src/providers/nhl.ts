@@ -1,6 +1,6 @@
 import { RUNTIME_ENV } from "../config.js";
 import type { ScoringPlay } from "../types.js";
-import { digits, getJson as fetchJson, namespacedId, optStr, type Raw, str } from "./raw.js";
+import { digits, getJsonTimed as fetchJsonTimed, namespacedId, optStr, type Raw, str, type TimedJson } from "./raw.js";
 import { normStrength, parseSituation, strengthFromSituation } from "./strength.js";
 
 const BASE = RUNTIME_ENV.NHL_BASE ?? "https://api-web.nhle.com/v1";
@@ -37,7 +37,7 @@ export function latestSituation(plays: Raw[] | undefined): NhlGame["situation"] 
 }
 
 // score/now redirects to /score/YYYY-MM-DD; fetch follows redirects by default
-const getJson = (url: string): Promise<Raw> => fetchJson(url, 6000);
+const getJson = (url: string): Promise<TimedJson> => fetchJsonTimed(url, 6000);
 
 const stateOf = (s: string): NhlGame["state"] => {
   if (s === "LIVE" || s === "CRIT") return "in";
@@ -83,15 +83,37 @@ export function normalizeNhl(g: Raw): NhlGame {
   };
 }
 
+export interface NhlScoresSnapshot {
+  games: NhlGame[];
+  /** cache age of the payload, see `TimedJson.ageMs` */
+  ageMs: number;
+  requestedAt: number;
+}
+
 /** `date` = YYYY-MM-DD, or omit for /score/now. */
+export async function fetchNhlScoresTimed(date?: string): Promise<NhlScoresSnapshot> {
+  const { data, ageMs, requestedAt } = await getJson(`${BASE}/score/${date ?? "now"}`);
+  return { games: (data.games ?? []).map(normalizeNhl), ageMs, requestedAt };
+}
+
 export async function fetchNhlScores(date?: string): Promise<NhlGame[]> {
-  const data = await getJson(`${BASE}/score/${date ?? "now"}`);
-  return (data.games ?? []).map(normalizeNhl);
+  return (await fetchNhlScoresTimed(date)).games;
+}
+
+export interface NhlGameSnapshot {
+  game: NhlGame;
+  ageMs: number;
+  requestedAt: number;
 }
 
 /** Per-game feed used for the fast goal poller: score, clock, goals with scorer names. */
+export async function fetchNhlGameTimed(id: number): Promise<NhlGameSnapshot> {
+  const { data, ageMs, requestedAt } = await getJson(`${BASE}/gamecenter/${id}/play-by-play`);
+  return { game: parsePbp(data), ageMs, requestedAt };
+}
+
 export async function fetchNhlGame(id: number): Promise<NhlGame> {
-  return parsePbp(await getJson(`${BASE}/gamecenter/${id}/play-by-play`));
+  return (await fetchNhlGameTimed(id)).game;
 }
 
 /**

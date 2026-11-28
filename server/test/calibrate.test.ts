@@ -132,6 +132,33 @@ describe("calibration", () => {
     expect(history.suggest("nhl:7", reading(790), 41_250)).toBeUndefined();
   });
 
+  it("does not treat a quantized running clock as several distinct instants", () => {
+    const history = new ClockHistory();
+    // Provider clock steps 3 s while we poll every 2.5 s: the same value is seen twice in a row.
+    for (let i = 0; i <= 48; i++) {
+      const at = i * 2500;
+      history.record(clock(1200 - Math.floor(at / 3000) * 3), at);
+    }
+    const tv = 1200 - Math.floor((120_000 - 30_000) / 3000) * 3;
+    const suggestion = history.suggest("nhl:7", reading(tv), 120_000);
+    expect(suggestion?.delay_s).toBeGreaterThanOrEqual(28);
+    expect(suggestion?.delay_s).toBeLessThanOrEqual(31);
+  });
+
+  it("interpolates a provider clock that steps further than the poll interval", () => {
+    const history = new ClockHistory();
+    // 5 s clock steps sampled every 2.5 s used to be rejected as a provider jump.
+    for (let i = 0; i <= 48; i++) {
+      const at = i * 2500;
+      history.record(clock(1200 - Math.floor(at / 5000) * 5), at);
+    }
+    const tv = 1200 - Math.floor((120_000 - 30_000) / 5000) * 5;
+    const suggestion = history.suggest("nhl:7", reading(tv), 120_000);
+    expect(suggestion?.delay_s).toBeGreaterThanOrEqual(28);
+    expect(suggestion?.delay_s).toBeLessThanOrEqual(32);
+    expect(suggestion!.uncertainty_s).toBeGreaterThanOrEqual(3);
+  });
+
   it("keeps half-second steps, clamps over 120 seconds with a warning, and expires old history", () => {
     const history = new ClockHistory();
     history.record(clock(800), 0);

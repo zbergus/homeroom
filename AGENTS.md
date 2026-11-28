@@ -1,6 +1,10 @@
 # AGENTS.md: Homeroom
 
 Context for AI coding agents (and humans) working in this repo. Read this first; it is the shortest path to not breaking things.
+
+**AGY workflow** (chat proposals, approval gates, surgical implementation, and verification): `/home/antigravity/docs/engineering-workflow.md`. This file adds the repo-specific
+rules; on conflict the stricter rule wins.
+
 Longer docs: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/HOME_ASSISTANT.md`](docs/HOME_ASSISTANT.md) · [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) · [`SPEC.md`](SPEC.md) (wire contracts + research) · [`README.md`](README.md) (user-facing).
 
 ## What this is

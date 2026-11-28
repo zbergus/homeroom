@@ -32,6 +32,8 @@ import { errMsg } from "../security.js";
 type Out = { kind: "game"; game: Game } | { kind: "event"; payload: EventPayload };
 
 const NHL_AUTHORITY_MS = 10_000;
+/** `Age` headers are whole seconds; allow a second of noise before treating a payload as an older generation. */
+const CLOCK_GEN_TOLERANCE_MS = 1500;
 const FLAP_WINDOW_MS = 120_000;
 const OVERTURN_WINDOW_MS = 5 * 60_000;
 const OVERTURN_CONFIRM_MS = 20_000;
@@ -61,6 +63,8 @@ export class Engine extends EventEmitter<EngineEvents> {
   private buffer: DelayBuffer<Out>;
   private chains = new Map<string, Promise<void>>();
   private nhlSeen = new Map<string, number>();
+  /** newest provider generation (`game|authority` -> payload generation time) already applied to the clock */
+  private clockGen = new Map<string, number>();
   /** Score drops and the goal ids that disappeared with them, so a rebound with a new id is not mistaken for a flap. */
   private lastDecrease = new Map<string, { home: number; away: number; at: number; keys: Set<string> }>();
   private settingsCache?: Settings | undefined;
@@ -204,9 +208,10 @@ export class Engine extends EventEmitter<EngineEvents> {
   /**
    * Feed an ESPN snapshot. `sourceFetchedAt` is when the HTTP request started: a poll that began
    * before an NHL update but finishes after it carries stale scores and must not overwrite them,
-   * however long the request took. Defaults to now for callers without timing information.
+   * however long the request took. `observedAt` is when the payload was generated (request start
+   * minus its CDN cache age); it anchors the clock. Both default to now for callers without timing.
    */
-  ingestEspn(incoming: Game, sourceFetchedAt: number = this.now()): void {
+  ingestEspn(incoming: Game, sourceFetchedAt: number = this.now(), observedAt: number = sourceFetchedAt): void {
     const prev = this.games.get(incoming.id);
     let next: Game = { ...incoming, clock_at_ms: this.now(), authority: incoming.authority ?? "espn" };
     if (prev) {
@@ -241,11 +246,16 @@ export class Engine extends EventEmitter<EngineEvents> {
         };
       }
     }
-    this.commit(prev, next);
+    // The NHL-owned clock was copied from `prev`; only an ESPN-owned clock may be age-corrected here.
+    this.commit(prev, next, next.authority === "espn" ? observedAt : undefined);
   }
 
-  /** Overlay a (faster) NHL feed snapshot on top of the ESPN-derived game. */
-  ingestNhl(gameId: string, n: NhlGame): void {
+  /**
+   * Overlay a (faster) NHL feed snapshot on top of the ESPN-derived game.
+   * `observedAt` is the payload's generation time (request start minus its CDN `Age`); without it a
+   * 19-second-old Cloudflare copy would be stamped as "now" and the TV clock would jump on the next poll.
+   */
+  ingestNhl(gameId: string, n: NhlGame, observedAt: number = this.now()): void {
     const prev = this.games.get(gameId);
     if (!prev) return;
     this.nhlSeen.set(gameId, this.now());
@@ -286,13 +296,14 @@ export class Engine extends EventEmitter<EngineEvents> {
       authority: "nhl",
       nhl_id: n.id,
     };
-    this.commit(prev, next);
+    this.commit(prev, next, observedAt);
   }
 
-  private commit(prev: Game | undefined, incoming: Game): void {
+  private commit(prev: Game | undefined, incoming: Game, observedAt?: number): void {
     // work on a copy: callers (and tests) keep their own objects, and later polls must not see our edits
     const next = structuredClone(incoming);
     this.inferClock(prev, next);
+    if (observedAt !== undefined) this.alignClock(prev, next, observedAt);
     if (!prev || next.clock_at_ms !== prev.clock_at_ms) this.clockHistory.record(next, next.clock_at_ms ?? this.now());
     this.updatedAt.set(next.id, this.now());
     this.applyOverrides(next);
@@ -311,6 +322,36 @@ export class Engine extends EventEmitter<EngineEvents> {
     // goal event awaits the scorer feed, and releasing the score before the event would spoil it.
     if (dets.length && this.isSynced(next.id)) this.enqueue(next, dets, delay);
     else this.pushOut({ kind: "game", game: next }, delay, next.id);
+  }
+
+  /**
+   * Public feeds are snapshots that can wait in a CDN cache (the NHL feed is Cloudflare with `max-age=19`).
+   * Move a running clock forward by that age so the value is correct at emission, and ignore a generation
+   * older than one already applied: different edges serve different copies out of order, which otherwise
+   * moves the TV clock backwards for a poll and then snaps it forward again.
+   */
+  private alignClock(prev: Game | undefined, next: Game, observedAt: number): void {
+    if (!Number.isFinite(observedAt)) return;
+    const key = `${next.id}|${next.authority ?? "espn"}`;
+    const last = this.clockGen.get(key);
+    const changed = !prev || prev.status !== next.status || prev.period !== next.period || prev.intermission !== next.intermission;
+    if (!changed && last !== undefined && observedAt < last - CLOCK_GEN_TOLERANCE_MS) {
+      // Keep the clock already on screen; this older snapshot must not move it.
+      next.clock = prev?.clock ?? next.clock;
+      next.clock_s = prev?.clock_s;
+      next.clock_running = prev?.clock_running;
+      next.clock_dir = prev?.clock_dir;
+      next.clock_at_ms = prev?.clock_at_ms;
+      return;
+    }
+    this.clockGen.set(key, Math.max(last ?? 0, observedAt));
+    if (next.clock_running && next.clock_s !== undefined) {
+      const ageS = Math.max(0, this.now() - observedAt) / 1000;
+      if (ageS > 0.05) {
+        next.clock_s = Math.max(0, next.clock_s - ageS);
+        next.clock_at_ms = this.now();
+      }
+    }
   }
 
   /** A score drop followed by a return with the *same goal id* is a provider flap; a new id is a real goal. */
@@ -907,6 +948,8 @@ export class Engine extends EventEmitter<EngineEvents> {
         this.clockHistory.delete(id);
         this.shown.delete(id);
         this.nhlSeen.delete(id);
+        this.clockGen.delete(`${id}|espn`);
+        this.clockGen.delete(`${id}|nhl`);
         this.lastDecrease.delete(id);
         this.shownSaved.delete(id);
         this.store.deleteShown(id);

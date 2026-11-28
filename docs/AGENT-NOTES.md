@@ -7,6 +7,7 @@
 - ESPN `strength` arrives as "even-strength"/"power-play"; normalise to `ev|pp|sh|en` at the source (`providers/strength.ts`). NHL feed derives strength from `situationCode`.
 - Team stats have **no PP%/PK%**; the "recent form" rows use what exists (see `providers/insight.ts`).
 - ESPN reports a clock value but no "running" flag; the engine infers it from consecutive polls. NHL reports `running` directly.
+- NHL `api-web` sits behind Cloudflare (`max-age=19`) and different edges return different generations out of order. `getJsonTimed` reads `Age`; `Engine.alignClock` advances a running clock by that age and ignores an older generation. Polling faster than the cache does not make it fresher.
 - NHL ids ≠ ESPN ids: games are matched by start time ± 3 h and team nickname; the NHL feed becomes authoritative for score/clock while fresh (<10 s) so provider disagreement cannot cause a phantom double goal.
 
 ## Working with the browser (Playwright)

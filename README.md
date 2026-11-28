@@ -77,4 +77,4 @@ cd web && npx tsc --noEmit && npm test && npm run build
 
 ## Security Notes
 
-Homeroom is intended for use on a private, trusted local network. To protect mutating endpoints when hosting across a wider network, set `ADMIN_TOKEN` in your environment. Home Assistant tokens are stored write-only and never exposed via the API.
+Homeroom is intended for use on a private, trusted local network. To protect mutating endpoints when hosting across a wider network, set `ADMIN_TOKEN` in your environment. There is no browser-side token: while `ADMIN_TOKEN` is set, the dashboard shows teams and displays but hides all edit controls (make changes through the API with a Bearer token). Home Assistant tokens are stored write-only and never exposed via the API.

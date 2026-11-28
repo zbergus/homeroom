@@ -33,7 +33,7 @@ describe("delayed clock playback", () => {
 
   it("bounds stale extrapolation and never goes below zero", () => {
     const game = { clock: "10:00", clock_s: 600, clock_running: true, clock_at_ms: 36000 };
-    expect(interpolateClock(game, 36000, 360000).seconds).toBe(579);
+    expect(interpolateClock(game, 36000, 360000).seconds).toBe(570);
     expect(interpolateClock({ ...game, clock_s: 2 }, 36000, 50000).seconds).toBe(0);
   });
 
@@ -44,6 +44,15 @@ describe("delayed clock playback", () => {
     expect(reanchorSlew(next, next, 1000, 6000)).toBe(0); // the old inert implementation
     expect(reanchorSlew({ ...prev, clock_s: 700 }, next, 1000, 6000)).toBe(0); // large jumps still snap
     expect(reanchorSlew(undefined, next, 1000, 6000)).toBe(0);
+  });
+
+  it("slews a CDN-sized correction but still snaps a period reset", () => {
+    const prev = { clock: "10:10", clock_s: 610, clock_running: true, clock_at_ms: 1000 };
+    // At t=6 s the old snapshot reads 605; the corrected snapshot says 600: a 5 s correction.
+    const next = { clock: "10:00", clock_s: 600, clock_running: true, clock_at_ms: 6000 };
+    expect(reanchorSlew(prev, next, 1000, 6000)).toBe(5);
+    // A 35 s difference is a period/state change, not clock drift.
+    expect(reanchorSlew(prev, { ...next, clock_s: 570 }, 1000, 6000)).toBe(0);
   });
 
   it("supports legacy snapshots, fractional clocks, missing data, and future anchors", () => {

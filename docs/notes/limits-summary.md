@@ -9,5 +9,5 @@ A. Delay buffer persistence. `pending_events` + `shown_games` tables (store.ts).
 B. Provider health. `engine/health.ts` (`ProviderHealth`), wrapped around provider calls in `poller.ts` (and enrichment calls via
    `Engine.providerReport`). `/api/status` gains `providers[]`, `server_time`, and warnings (failing > 60 s, or no data > 5 min, only for providers a live game depends on).
 D. Horn volume. `outputs/horn_volume.ts`, settings `horn_volume` (0..1 | null) and `horn_players` (`media_player.*`).
-E. Admin token: the browser flow already worked; 401s now explain themselves (web/src/lib/api.ts). New app-level test covers every mutating route.
+E. Admin token: server env only — no browser token UI; a set token makes the dashboard read-only and 401s explain themselves (web/src/lib/api.ts). App-level test covers every mutating route.
 F. Headless HA test: `scripts/ha_integration_test/` (see its README).

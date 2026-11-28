@@ -14,8 +14,13 @@ import type { Game } from "../types";
 
 type ClockFields = Pick<Game, "clock"> & Partial<Pick<Game, "id" | "period" | "clock_s" | "clock_running" | "clock_dir" | "clock_at_ms">>;
 
-const LINEAR_ADVANCE_S = 12;
-const MAX_ADVANCE_S = 30;
+// The NHL scoreboard can sit in a CDN cache for up to 19 s, so a running clock must be able to
+// interpolate across that whole window without slowing down before the next observation arrives.
+const LINEAR_ADVANCE_S = 20;
+const MAX_ADVANCE_S = 40;
+/** Largest correction blended out over `SLEW_MS`; bigger jumps (period changes) still snap. */
+const MAX_SLEW_S = 20;
+const SLEW_MS = 2000;
 
 /** Preserve snapshot age without requiring the kiosk's clock to match the server's. */
 export function localClock(game: Game, serverNowMs: number | undefined, receivedAtMs: number): Game {
@@ -40,9 +45,9 @@ export function interpolateClock(game: ClockFields, receivedAtMs: number, nowMs:
   const anchor = typeof game.clock_at_ms === "number" && Number.isFinite(game.clock_at_ms) ? game.clock_at_ms : receivedAtMs;
   const rawElapsed = Math.max(0, nowMs - anchor) / 1000;
   // Soft deceleration when polling lags:
-  // - 0s to 12s (LINEAR_ADVANCE_S): 1.0x real-time speed (dt advances 1s per wall-clock second)
-  // - 12s to 30s (MAX_ADVANCE_S): gently decelerates (0.5x) so clock slows down instead of freezing abruptly
-  // - Max advance capped at 21s total (12s + 18s*0.5)
+  // - 0s to 20s (LINEAR_ADVANCE_S): 1.0x real-time speed, covering a full CDN cache generation
+  // - 20s to 40s (MAX_ADVANCE_S): gently decelerates (0.5x) so the clock slows instead of freezing abruptly
+  // - Max advance capped at 30s total (20s + 20s*0.5)
   const dt = rawElapsed <= LINEAR_ADVANCE_S
     ? rawElapsed
     : LINEAR_ADVANCE_S + Math.min(MAX_ADVANCE_S - LINEAR_ADVANCE_S, rawElapsed - LINEAR_ADVANCE_S) * 0.5;
@@ -61,7 +66,7 @@ export function reanchorSlew(prev: ClockFields | undefined, next: ClockFields | 
   const after = interpolateClock(next, nowMs, nowMs).seconds;
   if (before === null || after === null) return 0;
   const diff = before - after;
-  return Math.abs(diff) > 0.05 && Math.abs(diff) <= 2.5 ? diff : 0;
+  return Math.abs(diff) > 0.05 && Math.abs(diff) <= MAX_SLEW_S ? diff : 0;
 }
 
 export function useGameClock(game: ClockFields | undefined, tickMs = 250): ClockReading & { running: boolean } {
@@ -73,8 +78,8 @@ export function useGameClock(game: ClockFields | undefined, tickMs = 250): Clock
   const at = useRef({ sig, t: Date.now() });
 
   // Slewing/smoothing ref across anchor transitions
-  // If the new target clock differs slightly (e.g. <= 2.5s) from where we currently are,
-  // we smoothly blend the difference over ~1.2s instead of snapping instantly.
+  // A CDN-cached snapshot can correct the clock by several seconds; blend that over ~2 s
+  // instead of snapping, which would read as a skip on the TV.
   const slew = useRef<{ offset: number; startedAt: number; durationMs: number }>({ offset: 0, startedAt: 0, durationMs: 0 });
   /** Previous snapshot, needed to know where the clock was before this re-anchor. */
   const prevGame = useRef<ClockFields | undefined>(undefined);
@@ -87,8 +92,8 @@ export function useGameClock(game: ClockFields | undefined, tickMs = 250): Clock
       const t = Date.now();
       const offset = reanchorSlew(prevGame.current, game, at.current.t, t);
       at.current = { sig, t };
-      // If small difference (between -2.5s and +2.5s), blend smoothly over 1200ms
-      slew.current = offset !== 0 ? { offset, startedAt: t, durationMs: 1200 } : { offset: 0, startedAt: 0, durationMs: 0 };
+      // Blend a plausible correction; a period reset (huge difference) still snaps.
+      slew.current = offset !== 0 ? { offset, startedAt: t, durationMs: SLEW_MS } : { offset: 0, startedAt: 0, durationMs: 0 };
     } else {
       at.current = { sig, t: Date.now() };
       slew.current = { offset: 0, startedAt: 0, durationMs: 0 };

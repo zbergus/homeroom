@@ -296,6 +296,39 @@ describe("Engine", () => {
     }
   });
 
+  it("anchors a cached NHL clock to its generation time and ignores an older generation", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+    const engine = new Engine(new Store(":memory:"));
+    const nhl = (clockS: number, clockRunning: boolean): NhlGame => ({
+      id: 99, date: "", start_utc: "", homeNick: "wild", awayNick: "blue jackets", homeAbbr: "MIN", awayAbbr: "CBJ",
+      state: "in", period: 1, clock: "09:00", clockS, clockRunning, inIntermission: false,
+      homeScore: 0, awayScore: 0, goals: [],
+    });
+    try {
+      engine.ingestEspn(mk({ clock_s: 600, clock_running: false, clock_at_ms: 100_000 }));
+      // This payload was generated 15 s ago: 9:00 on the feed means 8:45 now.
+      engine.ingestNhl("nhl:1", nhl(540, true), 85_000);
+      expect(engine.games.get("nhl:1")?.clock_s).toBe(525);
+      expect(engine.games.get("nhl:1")?.clock_at_ms).toBe(100_000);
+
+      // Another edge serves a 17 s older copy after it: it must not move the clock.
+      vi.advanceTimersByTime(2000);
+      engine.ingestNhl("nhl:1", nhl(540, true), 68_000);
+      expect(engine.games.get("nhl:1")?.clock_s).toBe(525);
+      expect(engine.games.get("nhl:1")?.clock_at_ms).toBe(100_000);
+
+      // A newer generation is accepted and corrected again.
+      vi.advanceTimersByTime(1000);
+      engine.ingestNhl("nhl:1", nhl(524, true), 103_000);
+      expect(engine.games.get("nhl:1")?.clock_s).toBe(524);
+      expect(engine.games.get("nhl:1")?.clock_at_ms).toBe(103_000);
+    } finally {
+      engine.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("announces Montreal Canadiens goals and game events in French by default", async () => {
     const mtlPlay = play(1, "MTL", "Cole Caufield");
     const { engine, events, settle } = setup([mtlPlay]);
