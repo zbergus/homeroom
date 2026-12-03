@@ -183,4 +183,23 @@ describe("calibration", () => {
     history.delete("nhl:7");
     expect(history.suggest("nhl:7", reading(798), 38_000)).toBeUndefined();
   });
+
+  it("does not let an adjacent stopped clock poison a running second", () => {
+    const history = new ClockHistory();
+    history.record(clock(1077), 0);
+    history.record(clock(1075), 2000);
+    history.record(clock(1074, { clock_running: false }), 3000);
+    history.record(clock(1074, { clock_running: false }), 25_000);
+    expect(history.suggest("nhl:7", reading(1075), 32_000)?.delay_s).toBe(30.5);
+    expect(history.suggest("nhl:7", reading(1074), 32_000)).toBeUndefined();
+  });
+
+  it("tolerates integer-second Age quantization jitter on fast polls", () => {
+    const history = new ClockHistory();
+    history.record(clock(957), 0);
+    history.record(clock(955), 950);
+    history.record(clock(954), 1950);
+    const suggestion = history.suggest("nhl:7", reading(956), 30_450);
+    expect(suggestion?.delay_s).toBe(30);
+  });
 });

@@ -30,6 +30,10 @@ const RETENTION_MS = 150_000;
 const MAX_OBSERVATIONS = 1024;
 const MAX_GAP_S = 10;
 const CLOCK_TOLERANCE_S = 1;
+/** Stopped clocks only poison the exact integer second they stopped on, not adjacent running seconds. */
+const STOPPED_TOLERANCE_S = 0.5;
+/** Allow integer-second CDN Age quantization jitter on ~1 s polls without bridging real stoppages. */
+const MOVEMENT_TOLERANCE_S = 1.75;
 /** A running clock can dwell on one value for several polls (provider quantization): one window, not several instants. */
 const MAX_MATCH_SPAN_S = 5;
 
@@ -110,9 +114,13 @@ export class ClockHistory {
     };
     // A stopped/uncertain reading at the TV's clock has unknown duration: no unique instant can be recovered.
     for (const r of grouped) {
-      if (r.period !== tv.period || r.status !== "in" || r.clock_s === undefined || Math.abs(r.clock_s - tv.clock_s) > CLOCK_TOLERANCE_S) continue;
-      if (r.intermission || !r.running) return undefined;
-      match(r.first, r.last);
+      if (r.period !== tv.period || r.status !== "in" || r.clock_s === undefined) continue;
+      const diff = Math.abs(r.clock_s - tv.clock_s);
+      if (r.intermission || !r.running) {
+        if (diff < STOPPED_TOLERANCE_S) return undefined;
+        continue;
+      }
+      if (diff <= CLOCK_TOLERANCE_S) match(r.first, r.last);
     }
     // Match distinct clock values: a provider that quantizes into multi-second steps must not
     // be mistaken for a stopped clock or a polling gap.
@@ -123,7 +131,7 @@ export class ClockHistory {
       if (a.clock_s === undefined || b.clock_s === undefined || a.clock_s === b.clock_s) continue;
       const gap = (b.first - a.first) / 1000;
       const movement = a.clock_s - b.clock_s;
-      if (gap <= 0 || gap > MAX_GAP_S || movement <= 0 || Math.abs(movement - gap) > CLOCK_TOLERANCE_S) continue;
+      if (gap <= 0 || gap > MAX_GAP_S || movement <= 0 || Math.abs(movement - gap) > MOVEMENT_TOLERANCE_S) continue;
       const target = a.clock_s - tv.clock_s;
       const from = Math.max(0, (target - CLOCK_TOLERANCE_S) / movement);
       const to = Math.min(1, (target + CLOCK_TOLERANCE_S) / movement);
