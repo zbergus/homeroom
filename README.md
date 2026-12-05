@@ -60,6 +60,7 @@ Homeroom integrates seamlessly with Home Assistant without requiring third-party
   - `/grid?max=8&rotate=12`: Multiview scoreboard rotating through live games.
   - `/ticker`: Arena ribbon score ticker.
   - Preset companion splits (`/screen/dual`, `/screen/grid-ticker`, `/screen/quad`, etc.).
+  - Any view takes `?blur=0` to drop CSS backdrop blur on slow GPUs (old tablets, TV sticks, underpowered HDMI dongles); the panels keep their colour, only the frosted backdrop goes away.
 * **Horns & Celebrations**: Upload MP3 team horns or MP4 celebration clips per team and player. Long horns are automatically trimmed with smooth audio fades.
 
 ## Development

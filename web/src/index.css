@@ -63,6 +63,13 @@ body { @apply bg-ink-950 text-slate-100 font-sans antialiased; }
 .kiosk ::-webkit-scrollbar { display: none; }
 html.kiosk-html, html.kiosk-html body { overflow: hidden; }
 
+/* `?blur=0`: weak GPUs take 40-100 ms per frame to composite a blurred backdrop (Tegra 4 tablets,
+   cheap TV sticks). The panels keep their own tint, only the frosted backdrop goes away. */
+html.no-blur *, html.no-blur *::before, html.no-blur *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 
 @keyframes goal-in { 0% { opacity: 0; transform: scale(.6); } 60% { opacity: 1; transform: scale(1.06); } 100% { opacity: 1; transform: scale(1); } }
