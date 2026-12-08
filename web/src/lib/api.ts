@@ -1,4 +1,4 @@
-import type { Calibration, CelebrationVideo, Device, EventRecord, Game, GameLite, HockeyBoxscore, Horn, League, LightAction, RosterPlayer, Settings, SettingsPatch, Status, SyncState, TeamInfo, Trigger } from "../types";
+import type { Calibration, CalibrationAnchor, CelebrationVideo, Device, EventRecord, Game, GameLite, HockeyBoxscore, Horn, League, LightAction, RosterPlayer, Settings, SettingsPatch, Status, SyncState, TeamInfo, Trigger } from "../types";
 import { isMockUrl } from "./live";
 
 export class ApiError extends Error {
@@ -52,6 +52,8 @@ export const api = {
   gamesRaw: async () => arr<Game>(await call("GET", "/api/games/raw"), "games"),
   boxscore: (id: string) => call<HockeyBoxscore>("GET", `/api/games/${encodeURIComponent(id)}/boxscore`),
   calibrate: (b: { game_id: string; tv_period: number; tv_clock: string; elapsed_ms?: number | undefined }) => call<Calibration>("POST", "/api/calibrate", b),
+  calibrateAnchor: (gameId: string) => call<{ anchor: CalibrationAnchor | null }>("GET", `/api/calibrate/anchor?game_id=${encodeURIComponent(gameId)}`),
+  calibrateTap: (b: { game_id: string; anchor_id?: string | undefined }) => call<Calibration>("POST", "/api/calibrate/tap", b),
   haTest: () => call<{ ok?: boolean | undefined; success?: boolean | undefined; message?: string | undefined; error?: string | undefined; sync?: { lights: number; media_players: number; tts_engines: number } | undefined }>("POST", "/api/ha/test"),
   haSync: () => call<{ ok: boolean; lights: number; media_players: number; tts_engines: number; error?: string | undefined }>("POST", "/api/ha/sync"),
   entities: () => call<{ lights: Device[]; media_players: Device[]; tts_engines: Device[] }>("GET", "/api/entities"),

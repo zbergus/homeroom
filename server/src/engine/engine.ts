@@ -10,7 +10,7 @@ import type { NhlGame } from "../providers/nhl.js";
 import { MEDIA_DIR, type Store } from "../store.js";
 import type { EventPayload, Game, HockeyBoxscore, Insight, Rgb, ScoringPlay, Settings, Team, UiEventType } from "../types.js";
 import { DelayBuffer } from "./delay.js";
-import { ClockHistory } from "./calibrate.js";
+import { ClockHistory, type Anchor } from "./calibrate.js";
 import { diffGame, type Detected } from "./diff.js";
 import {
   buildSimGame,
@@ -202,6 +202,26 @@ export class Engine extends EventEmitter<EngineEvents> {
     const s = this.settings;
     const league = gameId.split(":")[0] ?? "";
     return Math.round((s.delay_by_game[gameId] ?? s.delay_by_league[league] ?? s.delay_global_s) * 1000);
+  }
+
+  /**
+   * Events still queued for release, whose `at` is the moment a viewer is meant to see them.
+   * Released events live in the dispatcher log; together they let a tap be matched before or after we fire.
+   */
+  pendingEventAnchors(): Anchor[] {
+    const out: Anchor[] = [];
+    for (const row of this.store.listPending()) {
+      try {
+        const p = JSON.parse(row.json) as EventPayload;
+        out.push({
+          event_id: row.event_id, game_id: row.game_id, type: p.type, at: row.release_at,
+          delay_s: Number(p.delay_s) || 0, label: p.scoring?.label ?? p.natural_text, manual: p.manual === true,
+        });
+      } catch {
+        /* an unreadable row is dropped by restore too; one bad row must not break calibration */
+      }
+    }
+    return out;
   }
 
   // ---- ingest --------------------------------------------------------------------------------

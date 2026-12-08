@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ClockHistory, parseClock } from "../src/engine/calibrate.js";
+import { type Anchor, ClockHistory, parseClock, TapCalibrator } from "../src/engine/calibrate.js";
 import type { Game } from "../src/types.js";
 
 type Clock = Parameters<ClockHistory["record"]>[0];
@@ -201,5 +201,100 @@ describe("calibration", () => {
     history.record(clock(954), 1950);
     const suggestion = history.suggest("nhl:7", reading(956), 30_450);
     expect(suggestion?.delay_s).toBe(30);
+  });
+});
+
+describe("tap calibration", () => {
+  const anchor = (over: Partial<Anchor> = {}): Anchor => ({
+    event_id: "ev1", game_id: "nhl:7", type: "goal", at: 100_000, delay_s: 30, label: "Goal", manual: false, ...over,
+  });
+
+  it("adds how late the TV showed it to the delay that scheduled the moment", () => {
+    const suggestion = new TapCalibrator().suggest([anchor()], 105_000);
+    expect(suggestion?.offset_s).toBe(5);
+    expect(suggestion?.measured_s).toBe(35);
+    expect(suggestion?.delay_s).toBe(35);
+    expect(suggestion?.uncertainty_s).toBe(1);
+    expect(suggestion?.warning).toBeUndefined();
+    expect(suggestion?.anchor.event_id).toBe("ev1");
+  });
+
+  it("subtracts when we would have fired after the TV showed it", () => {
+    const suggestion = new TapCalibrator().suggest([anchor({ event_id: "ev2", at: 110_000 })], 104_000);
+    expect(suggestion?.offset_s).toBe(-6);
+    expect(suggestion?.delay_s).toBe(24);
+  });
+
+  it("starts from the delay that anchor was scheduled with, not the setting now", () => {
+    // the slider may have moved while this goal sat in the delay window; its own 12 s is the base
+    const suggestion = new TapCalibrator().suggest([anchor({ delay_s: 12 })], 113_000);
+    expect(suggestion?.offset_s).toBe(13);
+    expect(suggestion?.delay_s).toBe(25);
+  });
+
+  it("matches the nearest moment and ignores manual, informational and distant ones", () => {
+    const suggestion = new TapCalibrator().suggest(
+      [
+        anchor({ event_id: "goal", at: 100_000 }),
+        anchor({ event_id: "manual", at: 104_000, manual: true }),
+        anchor({ event_id: "pp", at: 105_000, type: "powerplay" }),
+        anchor({ event_id: "old", at: 60_000 }),
+        anchor({ event_id: "next", at: 120_000 }),
+      ],
+      105_000,
+    );
+    expect(suggestion?.anchor.event_id).toBe("goal");
+    expect(suggestion?.delay_s).toBe(35);
+  });
+
+  it("refuses a tap more than 20 seconds away from the moment", () => {
+    const calibrator = new TapCalibrator();
+    expect(calibrator.suggest([anchor()], 120_500)).toBeUndefined();
+    expect(calibrator.suggest([anchor({ event_id: "b" })], 120_000)?.delay_s).toBe(50);
+  });
+
+  it("consumes a moment once, so a double tap cannot double the correction", () => {
+    const calibrator = new TapCalibrator();
+    const anchors = [anchor()];
+    expect(calibrator.suggest(anchors, 105_000)?.delay_s).toBe(35);
+    expect(calibrator.suggest(anchors, 105_500)).toBeUndefined();
+    expect(calibrator.available(anchors, 106_000)).toBeUndefined();
+  });
+
+  it("pins the moment the button named, so a later goal cannot steal the tap", () => {
+    const calibrator = new TapCalibrator();
+    const anchors = [anchor({ event_id: "goal1", at: 100_000 }), anchor({ event_id: "goal2", at: 114_000 })];
+    const suggestion = calibrator.suggest(anchors, 115_000, "goal1");
+    expect(suggestion?.anchor.event_id).toBe("goal1");
+    expect(suggestion?.delay_s).toBe(45);
+    expect(calibrator.suggest(anchors, 115_500, "not-a-moment")).toBeUndefined();
+  });
+
+  it("does not consume a moment when the UI just asks whether one is ready", () => {
+    const calibrator = new TapCalibrator();
+    const anchors = [anchor()];
+    expect(calibrator.available(anchors, 101_000)?.event_id).toBe("ev1");
+    expect(calibrator.suggest(anchors, 101_000)?.delay_s).toBe(31);
+  });
+
+  it("snaps to the settable grid, clamps to the range and explains instead of returning an impossible delay", () => {
+    const calibrator = new TapCalibrator();
+    const snapped = calibrator.suggest([anchor({ event_id: "s" })], 105_300);
+    expect(snapped?.measured_s).toBeCloseTo(35.3);
+    expect(snapped?.delay_s).toBe(35.5);
+    const capped = calibrator.suggest([anchor({ event_id: "cap", delay_s: 110 })], 115_000);
+    expect(capped?.delay_s).toBe(120);
+    expect(capped?.warning).toMatch(/120/);
+    const ahead = calibrator.suggest([anchor({ event_id: "ahead", delay_s: 0 })], 98_000);
+    expect(ahead?.delay_s).toBe(0);
+    expect(ahead?.warning).toMatch(/ahead/);
+  });
+
+  it("rejects nonsensical numbers", () => {
+    const calibrator = new TapCalibrator();
+    expect(calibrator.suggest([anchor()], Number.NaN)).toBeUndefined();
+    expect(calibrator.suggest([anchor({ delay_s: Number.NaN })], 103_000)).toBeUndefined();
+    expect(calibrator.suggest([anchor({ delay_s: -1 })], 103_000)).toBeUndefined();
+    expect(calibrator.suggest([], 103_000)).toBeUndefined();
   });
 });

@@ -375,7 +375,28 @@ export interface ProviderStatus {
   state: "ok" | "failing" | "stale" | "idle";
 }
 
-export interface Calibration { delay_s: number; measured_s: number; uncertainty_s: number; warning?: string | undefined }
+/** The moment a tap calibration would be matched to: a goal / puck drop / period end / final we scheduled. */
+export interface CalibrationAnchor {
+  event_id: string;
+  game_id: string;
+  type: string;
+  label?: string | undefined;
+  /** epoch ms when the viewer should have seen it (release instant) */
+  at: number;
+  /** true when we already fired it, false while it is still inside the delay window */
+  released: boolean;
+}
+
+export interface Calibration {
+  delay_s: number;
+  measured_s: number;
+  uncertainty_s: number;
+  warning?: string | undefined;
+  /** tap calibration only */
+  anchor?: CalibrationAnchor | undefined;
+  /** tap minus release: positive means we fired before the TV showed it */
+  offset_s?: number | undefined;
+}
 
 export interface Horn {
   league: string;

@@ -175,8 +175,47 @@ describe("control plane", () => {
     expect((await json("/api/calibrate", "POST", { game_id: "nhl:7", tv_period: 2, tv_clock: "12:50" })).status).toBe(409);
   });
 
-  it("/api/sync reports the effective set: ticked + auto-synced favourites, minus exclusions", async () => {
-    const mk = (id: string, h: string, a: string) => gameOf({ id, home: team(h), away: team(a) });
+  it("POST /api/calibrate/tap measures from the moment we scheduled, without needing a running clock", async () => {
+    const game = gameOf({ status: "in", period: 2, period_label: "2nd period", clock: "12:34", clock_s: 754, clock_dir: "down" });
+    app.engine.games.set(game.id, game);
+    const anchorUrl = `/api/calibrate/anchor?game_id=${encodeURIComponent(game.id)}`;
+    expect((await json("/api/calibrate/tap", "POST", { game_id: game.id })).status).toBe(409);
+    expect((await json("/api/calibrate/tap", "POST", { game_id: "nhl:404" })).status).toBe(404);
+    expect(await getJson<{ anchor: unknown }>(anchorUrl)).toEqual({ anchor: null });
+
+    // a moment we already fired (the dispatcher log is what the route reads)
+    app.dispatcher.log.add({ at: Date.now() - 3000, event_id: "tap-1", type: "goal", league: "nhl", game: game.id, triggers: [], manual: false, delay_s: 0, outcome: "delivered", sent: { rest: false, lights: 0 } });
+    expect((await getJson<{ anchor: { event_id: string; released: boolean } | null }>(anchorUrl)).anchor).toMatchObject({ event_id: "tap-1", released: true });
+
+    const response = await json("/api/calibrate/tap", "POST", { game_id: game.id, anchor_id: "tap-1" });
+    expect(response.status).toBe(200);
+    const suggestion = (await response.json()) as { delay_s: number; offset_s: number; anchor: { event_id: string; released: boolean } };
+    expect(suggestion.anchor).toMatchObject({ event_id: "tap-1", released: true });
+    expect(suggestion.offset_s).toBeGreaterThanOrEqual(2);
+    expect(suggestion.offset_s).toBeLessThanOrEqual(4);
+    expect(suggestion.delay_s).toBeGreaterThanOrEqual(2);
+    expect(suggestion.delay_s).toBeLessThanOrEqual(4);
+
+    // the same moment cannot be used twice, manual test goals are not moments the viewer saw,
+    // and neither are informational events
+    expect((await json("/api/calibrate/tap", "POST", { game_id: game.id, anchor_id: "tap-1" })).status).toBe(409);
+    app.dispatcher.log.add({ at: Date.now(), event_id: "tap-2", type: "goal", league: "nhl", game: game.id, triggers: ["goal"], manual: true, delay_s: 0, outcome: "delivered", sent: { rest: true, lights: 1 } });
+    app.dispatcher.log.add({ at: Date.now(), event_id: "tap-3", type: "powerplay", league: "nhl", game: game.id, triggers: [], manual: false, delay_s: 0, outcome: "delivered", sent: { rest: false, lights: 0 } });
+    expect((await json("/api/calibrate/tap", "POST", { game_id: game.id })).status).toBe(409);
+
+    // a moment still inside the delay window calibrates the other direction
+    app.store.savePending("tap-4", game.id, Date.now() + 4000, JSON.stringify({ type: "period_end", natural_text: "End of the 2nd period", manual: false, delay_s: 10 }));
+    expect((await getJson<{ anchor: { event_id: string; released: boolean } | null }>(anchorUrl)).anchor).toMatchObject({ event_id: "tap-4", released: false });
+    const early = await json("/api/calibrate/tap", "POST", { game_id: game.id });
+    expect(early.status).toBe(200);
+    const earlier = (await early.json()) as { delay_s: number; offset_s: number; anchor: { event_id: string } };
+    expect(earlier.anchor.event_id).toBe("tap-4");
+    expect(earlier.offset_s).toBeLessThan(0);
+    expect(earlier.delay_s).toBeGreaterThanOrEqual(5.5);
+    expect(earlier.delay_s).toBeLessThanOrEqual(6.5);
+  });
+
+  it("/api/sync reports the effective set: ticked + auto-synced favourites, minus exclusions", async () => {    const mk = (id: string, h: string, a: string) => gameOf({ id, home: team(h), away: team(a) });
     app.engine.ingestEspn(mk("nhl:a", "MIN", "CBJ"));
     app.engine.ingestEspn(mk("nhl:b", "TOR", "BOS"));
     await json("/api/sync", "PUT", { games: ["nhl:b"], favorites: [{ league: "nhl", abbr: "MIN" }] });

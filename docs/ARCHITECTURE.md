@@ -36,6 +36,8 @@ ESPN summary / team schedule / stats   ┘                    │
 
 Calibration (`engine/calibrate.ts`) matches the TV period/clock against recent timestamped feed history rather than subtracting game-clock seconds. Submit promptly while the TV clock is ticking; typing time and provider latency contribute to uncertainty. Short, consistent running intervals can be interpolated, but gaps and discontinuities cannot. Repeated stopped-clock readings are ambiguous and return an actionable error instead of a misleading delay. History is in memory and warms up again after a restart; allow up to two minutes for the full supported delay range.
 
+The clock is stopped exactly when a goal or a period end happens, so `POST /api/calibrate/tap` ("I saw it on TV") is the fallback: the release instant we scheduled is the moment the viewer was meant to see, so the tap measures the residual before or after we fired (`TapCalibrator`), starting from the delay that moment was scheduled with rather than the setting now. Anchors come from the dispatcher log (already released) and the pending-events table (still inside the delay window), which is why the direction can be either sign. Each scheduled moment can be used once, manual triggers and informational events are ignored, and a tap more than 20 s from the moment is rejected. It reports reaction time as its uncertainty and applies through the same game/league/global scopes as the clock calibration.
+
 UI snapshot/game WebSocket messages include `server_now_ms`. At receipt the browser translates `clock_at_ms` into its local time domain, preserving the observation's age even if the kiosk and server clocks differ.
 
 **Dispatcher** (`outputs/dispatch.ts`): the single exit for released events (see data flow). `goal_overturned` is UI/REST only.
@@ -54,7 +56,7 @@ Homeroom integrates directly with Home Assistant using standard REST APIs with a
 - `outputs/lights.ts`: applies light actions directly via `/api/services/light/*`, querying state beforehand to restore brightness, color, and effects when the action completes.
 
 ## HTTP surface (`http.ts`)
-Control plane: `/api/{leagues,schedule,sync,settings,triggers,trigger,hook/:trigger,test/goal,status,events/recent,games/live,games/raw,calibrate,teams/…,entities,actions,horns…,ha/test,ha/sync}`, `/healthz`, `/media/horns/<league>/<ABBR>.mp3`, WS `/ws`, static web build with SPA fallback. `ADMIN_TOKEN` (optional) is required on mutating routes and on `GET /api/hook/*`. `GET /api/settings` redacts the HA token.
+Control plane: `/api/{leagues,schedule,sync,settings,triggers,trigger,hook/:trigger,test/goal,status,events/recent,games/live,games/raw,calibrate,calibrate/anchor,calibrate/tap,teams/…,entities,actions,horns…,ha/test,ha/sync}`, `/healthz`, `/media/horns/<league>/<ABBR>.mp3`, WS `/ws`, static web build with SPA fallback. `ADMIN_TOKEN` (optional) is required on mutating routes and on `GET /api/hook/*`. `GET /api/settings` redacts the HA token.
 
 ## Web (`web/src`)
 `views/` Dashboard, Scoreboard, Grid, Ticker (+`App.tsx` routes). `dashboard/` control panels. `kiosk/` goal overlay, toast, break screens. `components/` shared TV pieces (`GameBars`, `StatBars`, `SidePanel`, `Kiosk`). `lib/`: `live.ts` (single WS client, renders exactly what the server sends, already delayed), `clock.ts` (interpolated game clock), `colors.ts` (matchup colour resolver: contrast + clash avoidance), `format.ts`, `mock.ts` (`?mock=1` fake data for every view and state), `api.ts`, `hooks.ts`. Scoreboard debug: `&screen=live|countdown|players|form|stats|summary`.

@@ -30,6 +30,8 @@ export default function Calibrate({ settings, update, live, active }: { settings
   const [res, setRes] = useState<Calibration | null>(null);
   const [err, setErr] = useState("");
   const [applied, setApplied] = useState("");
+  const [tapBusy, setTapBusy] = useState(false);
+  const [tapNotice, setTapNotice] = useState<{ kind: "info" | "err"; msg: string } | null>(null);
 
   // Optical scanning states (shutter-anchored to cancel processing latency)
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -42,6 +44,34 @@ export default function Calibrate({ settings, update, live, active }: { settings
   const game = candidates.find((g) => g.id === gid);
   const shown = live.get(gid);
   const tick = useGameClock(shown);
+  // readiness for the tap fallback: which scheduled moment could a tap be matched to right now
+  const anchorPoll = usePoll(() => api.calibrateAnchor(gid), 2000, active && !!gid);
+  const anchor = anchorPoll.data?.anchor?.game_id === gid ? anchorPoll.data.anchor : null;
+
+  const tapNow = async () => {
+    if (!anchor) return;
+    setTapBusy(true); setErr(""); setApplied(""); setTapNotice(null);
+    try {
+      const r = await api.calibrateTap({ game_id: gid, anchor_id: anchor.event_id });
+      setRes(r);
+      const what = anchor.label ?? anchor.type.replace(/_/g, " ");
+      const off = r.offset_s ?? 0;
+      const n = fmtDelay(Math.abs(off));
+      setTapNotice({
+        kind: "info",
+        msg: Math.abs(off) < 0.5
+          ? `Matched your tap to the ${what} to the second.`
+          : off > 0
+            ? `Matched your tap to the ${what}: it reached your TV ${n} s after we fired, so it needs ${n} s more than that moment was scheduled with.`
+            : `Matched your tap to the ${what}: we would have fired ${n} s after your TV, so it needs ${n} s less than that moment was scheduled with.`,
+      });
+      anchorPoll.reload();
+    } catch (x) {
+      setErr(friendly(x));
+    } finally {
+      setTapBusy(false);
+    }
+  };
 
   const handleScanClick = () => {
     setScanNotice(null);
@@ -178,10 +208,30 @@ export default function Calibrate({ settings, update, live, active }: { settings
         </div>
       )}
       {candidates.length > 0 && (
+        <div className="mt-4 flex flex-col gap-3 rounded-lg bg-black/30 px-4 py-3 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <div className="text-sm">Clock stopped after a goal or the period? Tap when it appears on your TV.</div>
+            <div className="text-xs text-slate-400">
+              {anchor
+                ? `${anchor.label ?? anchor.type.replace(/_/g, " ")} ${anchor.released ? `fired ${Math.round(Math.abs(Date.now() - anchor.at) / 1000)} s ago` : `fires in ${Math.round(Math.abs(anchor.at - Date.now()) / 1000)} s`}; tap the instant you see it.`
+                : "Waiting for a goal, puck drop, period end or the final on the live feed."}
+            </div>
+          </div>
+          <Button variant="primary" className="w-full sm:w-auto" onClick={tapNow} disabled={!anchor || tapBusy || scanning}>
+            {tapBusy ? "Measuring..." : "I saw it on TV"}
+          </Button>
+        </div>
+      )}
+      {tapNotice && (
+        <div className="mt-3">
+          <Notice kind={tapNotice.kind}>{tapNotice.msg}</Notice>
+        </div>
+      )}
+      {candidates.length > 0 && (
         <form onSubmit={run} className="mt-4 grid gap-4 md:grid-cols-[1fr_auto]">
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Live game" htmlFor="cal-game">
-              <select id="cal-game" className={inputCls} value={gid} onChange={(e) => { setGid(e.target.value); setRes(null); setErr(""); }}>
+              <select id="cal-game" className={inputCls} value={gid} onChange={(e) => { setGid(e.target.value); setRes(null); setErr(""); setTapNotice(null); }}>
                 {candidates.map((g) => <option key={g.id} value={g.id}>{gameName(g)}</option>)}
               </select>
             </Field>
@@ -206,6 +256,7 @@ export default function Calibrate({ settings, update, live, active }: { settings
       {res && game && (
         <div className="mt-4 rounded-lg bg-ink-800 p-4" aria-live="polite">
           <p className="text-base">Suggested delay <strong className="num text-2xl text-white">{fmtDelay(snapDelay(res.delay_s))} s</strong> <span className="num text-slate-400">&plusmn; {fmtDelay(res.uncertainty_s)} s</span></p>
+          {res.anchor && <p className="text-xs text-slate-400">From your tap on the {res.anchor.label ?? res.anchor.type.replace(/_/g, " ")}; &plusmn; is reaction time.</p>}
           {res.warning && <div className="mt-2"><Notice kind="info">{res.warning}</Notice></div>}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => apply("game")}>Apply to this game</Button>

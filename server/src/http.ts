@@ -8,7 +8,7 @@ import { type Config, loadConfig, securityNotes } from "./config.js";
 import type { Engine } from "./engine/engine.js";
 import type { Poller } from "./engine/poller.js";
 import { LEAGUES } from "./leagues.js";
-import { parseClock } from "./engine/calibrate.js";
+import { parseClock, TapCalibrator, type Anchor } from "./engine/calibrate.js";
 import { isTriggerId, TRIGGERS } from "./engine/triggers.js";
 import type { Dispatcher } from "./outputs/dispatch.js";
 import type { HaOutputs } from "./outputs/ha.js";
@@ -19,8 +19,8 @@ import { celebrationRoutes } from "./video/celebrations.js";
 import { getPreloadedTeams } from "./hockeyTeams.js";
 import { createLogger, sanitizeUrl } from "./logger.js";
 import {
-  ABBR_RE, ActionListSchema, CalibrateBodySchema, firstIssue, HookQuerySchema, SyncBodySchema, TeamOverrideSchema,
-  TriggerBodySchema,
+  ABBR_RE, ActionListSchema, CalibrateAnchorQuerySchema, CalibrateBodySchema, CalibrateTapBodySchema, firstIssue, HookQuerySchema,
+  SyncBodySchema, TeamOverrideSchema, TriggerBodySchema,
 } from "./schemas.js";
 import { errMsg, isCrossSite, RateLimiter, safeEq } from "./security.js";
 import { DATA_DIR, MEDIA_DIR, migrateAction } from "./store.js";
@@ -261,6 +261,45 @@ export async function buildHttp(d: Deps): Promise<FastifyInstance> {
     });
     httpLog.info(`calibrated delay: ${suggestion.delay_s}s for ${g.id} (P${b.tv_period} ${b.tv_clock})`);
     return suggestion;
+  });
+
+  /**
+   * "I just saw it on TV": a goal stops the clock, so /api/calibrate has nothing to match, but we know the
+   * release instant we scheduled. The tap measures the residual, before or after we fired.
+   */
+  const tapCalibrator = new TapCalibrator();
+  const tapAnchors = (gameId: string): Anchor[] => [
+    ...dispatcher.log.recent().filter((r) => r.game === gameId).map((r) => ({
+      event_id: r.event_id, game_id: r.game, type: r.type, at: r.at, delay_s: r.delay_s, label: r.label, manual: r.manual,
+    })),
+    ...engine.pendingEventAnchors().filter((a) => a.game_id === gameId),
+  ];
+
+  /** Readiness probe for the tap button: is there a moment right now that a tap would be matched to? */
+  app.get("/api/calibrate/anchor", async (req) => {
+    const q = CalibrateAnchorQuerySchema.safeParse(req.query ?? {}).data ?? {};
+    const now = Date.now();
+    const anchor = q.game_id ? tapCalibrator.available(tapAnchors(q.game_id), now) : undefined;
+    return {
+      anchor: anchor
+        ? { event_id: anchor.event_id, game_id: anchor.game_id, type: anchor.type, label: anchor.label, at: anchor.at, released: anchor.at <= now }
+        : null,
+    };
+  });
+
+  app.post("/api/calibrate/tap", async (req, reply) => {
+    const b = CalibrateTapBodySchema.safeParse(req.body ?? {}).data ?? {};
+    const g = b.game_id ? engine.games.get(b.game_id) : undefined;
+    if (!g) return reply.code(404).send({ error: "unknown game" });
+    const now = Date.now();
+    const suggestion = tapCalibrator.suggest(tapAnchors(g.id), now, b.anchor_id);
+    if (!suggestion) {
+      return reply.code(409).send({
+        error: "No goal, puck drop, period end or final in the last 20 seconds to match. Tap this the moment it happens on TV; each moment can only be used once.",
+      });
+    }
+    httpLog.info(`tap calibration: ${suggestion.offset_s > 0 ? "+" : ""}${suggestion.offset_s}s residual -> ${suggestion.delay_s}s for ${g.id} (${suggestion.anchor.label ?? suggestion.anchor.type})`);
+    return { ...suggestion, anchor: { ...suggestion.anchor, released: suggestion.anchor.at <= now } };
   });
 
   const fire = (o: { trigger?: string | undefined; league?: string | undefined; team_abbr?: string | undefined; game_id?: string | undefined; apply_delay?: boolean | undefined }) => {

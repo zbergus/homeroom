@@ -1,4 +1,4 @@
-import type { Game } from "../types.js";
+import type { Game, UiEventType } from "../types.js";
 
 type Clock = Pick<Game, "id" | "period" | "clock_s" | "clock_running" | "clock_dir" | "status" | "intermission">;
 interface Observation extends Clock {
@@ -24,6 +24,11 @@ export interface Suggestion {
   /** Sampling, clock quantization and rounding error; not a provider-latency measurement. */
   uncertainty_s: number;
   warning?: string;
+}
+
+/** Settable delay: 0..120 s in 0.5 s steps, the same grid the slider snaps to. */
+export function snapDelayS(seconds: number): number {
+  return Math.min(120, Math.max(0, Math.round(seconds * 2) / 2));
 }
 
 const RETENTION_MS = 150_000;
@@ -143,7 +148,7 @@ export class ClockHistory {
     if (!runningMatch || (latest - earliest) / 1000 > MAX_MATCH_SPAN_S) return undefined;
     const measured = (now - (earliest + latest) / 2) / 1000;
     const suggestion: Suggestion = {
-      delay_s: Math.min(120, Math.max(0, Math.round(measured * 2) / 2)),
+      delay_s: snapDelayS(measured),
       measured_s: measured,
       uncertainty_s: Math.ceil(Math.max((latest - earliest) / 2000, sampling + CLOCK_TOLERANCE_S + 0.25) * 2) / 2,
     };
@@ -158,4 +163,90 @@ export class ClockHistory {
       else if (first > 0) history.splice(0, first);
     }
   }
+}
+
+/**
+ * A scheduled moment the viewer is meant to see: the release instant of a queued or delivered event.
+ * Delivered ones come from the dispatcher log, queued ones from the pending-events table, so a tap can
+ * be matched whether we already fired or are still inside the delay window.
+ */
+export interface Anchor {
+  event_id: string;
+  game_id: string;
+  type: UiEventType;
+  /** when the viewer should see it (release instant, epoch ms) */
+  at: number;
+  /** the delay that produced `at`; the current setting may have changed since, and must not skew the math */
+  delay_s: number;
+  label?: string | undefined;
+  manual: boolean;
+}
+
+/** Events whose on-screen moment is unmistakable, so a single tap can place it. */
+export const TAP_EVENT_TYPES: ReadonlySet<UiEventType> = new Set<UiEventType>(["goal", "game_start", "period_end", "game_end"]);
+
+/** A tap within a few seconds of the moment is useful; further out it is a mis-tap or a different event. */
+export const MAX_TAP_OFFSET_MS = 20_000;
+/** Reaction time plus the click itself: the best a tap can resolve. */
+const TAP_LATENCY_S = 1;
+/** Anchors older than this are useless, so the consumed set can forget them. */
+const USED_RETENTION_MS = 10 * 60_000;
+
+export interface TapSuggestion extends Suggestion {
+  anchor: Anchor;
+  /** tap minus release: positive means we fired before the TV showed it, negative means after */
+  offset_s: number;
+}
+
+/**
+ * Calibrates from "I just saw it on TV" instead of a running clock. A goal stops the clock, which is
+ * exactly when the clock-matching calibration has nothing to match; but we know the release instant we
+ * scheduled, and the viewer's tap is the moment it really appeared, so the residual is the correction.
+ * The delay we measure is relative to our own detection (see ClockHistory), so no provider-lag term is
+ * needed, and it starts from the delay that anchor was actually scheduled with, not the setting now.
+ * One anchor is consumed per tap: a double tap must not double the correction.
+ */
+export class TapCalibrator {
+  private readonly used = new Map<string, number>();
+
+  /** The anchor a tap now would be matched to, without consuming it (for the UI's readiness probe). */
+  available(anchors: readonly Anchor[], at: number): Anchor | undefined {
+    return nearest(this.usable(anchors, at), at);
+  }
+
+  /** `preferId` pins the anchor the user actually tapped against, so a later event cannot steal the tap. */
+  suggest(anchors: readonly Anchor[], tappedAt: number, preferId?: string | undefined): TapSuggestion | undefined {
+    if (!Number.isFinite(tappedAt)) return undefined;
+    const pool = this.usable(anchors, tappedAt);
+    const anchor = preferId !== undefined ? pool.find((a) => a.event_id === preferId) : nearest(pool, tappedAt);
+    if (!anchor || !Number.isFinite(anchor.delay_s) || anchor.delay_s < 0) return undefined;
+    this.used.set(anchor.event_id, tappedAt);
+    const offset = (tappedAt - anchor.at) / 1000;
+    const measured = anchor.delay_s + offset;
+    const suggestion: TapSuggestion = {
+      delay_s: snapDelayS(measured),
+      measured_s: measured,
+      uncertainty_s: TAP_LATENCY_S,
+      anchor,
+      offset_s: Math.round(offset * 10) / 10,
+    };
+    if (measured > 120) suggestion.warning = "That would need more than the 120 s maximum: check that you tapped the moment you saw on TV.";
+    else if (measured < 0) suggestion.warning = "That tap puts your TV ahead of us, so the delay is held at 0 s. Check that you tapped the same moment we showed.";
+    return suggestion;
+  }
+
+  private usable(anchors: readonly Anchor[], at: number): Anchor[] {
+    this.prune(at);
+    return anchors.filter((a) => !a.manual && TAP_EVENT_TYPES.has(a.type) && !this.used.has(a.event_id) && Math.abs(a.at - at) <= MAX_TAP_OFFSET_MS);
+  }
+
+  private prune(at: number): void {
+    for (const [id, usedAt] of this.used) if (at - usedAt > USED_RETENTION_MS) this.used.delete(id);
+  }
+}
+
+function nearest(anchors: readonly Anchor[], at: number): Anchor | undefined {
+  let best: Anchor | undefined;
+  for (const a of anchors) if (!best || Math.abs(a.at - at) < Math.abs(best.at - at)) best = a;
+  return best;
 }

@@ -143,6 +143,17 @@ export const CalibrateBodySchema = z.object({
   elapsed_ms: z.number().nonnegative().max(150_000).optional(),
 });
 
+/** "I just saw it on TV": no clock reading, the moment is already in our own history/pending queue. */
+export const CalibrateTapBodySchema = z.object({
+  game_id: z.string().max(100).optional(),
+  /** the anchor the UI showed, so a newer goal cannot steal the tap */
+  anchor_id: z.string().max(100).optional(),
+});
+
+export const CalibrateAnchorQuerySchema = z.object({
+  game_id: z.string().max(100).optional(),
+});
+
 /** "path: message" for the first issue, for the `{ error }` bodies the UI shows verbatim */
 export function firstIssue(e: z.ZodError): string {
   const i = e.issues[0];
